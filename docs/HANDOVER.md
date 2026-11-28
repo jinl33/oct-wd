@@ -229,8 +229,8 @@ On the RTX 5090, write runs to `/data/UNIQNAME/oct-runs` rather than `~/oct-runs
 
     It replicates if `w2z1_align_s1` ranks most test scans' own SLO first place by place and its eye probe stays above `w2z1_sqrt24_s1`'s at every label count. The two seed-1 runs also give the seed-to-seed spread of the plain model, which step 10 asked for.
 
-    Done 2026-11-27, 0 failed steps: both results replicate (under the alignment runs). `w2z1_sqrt24_s1` already had 200 epochs from step 10, so the job loaded it and did not retrain it.
-16. JEPA with SIGReg against collapse (2026-11-27; Matthias's JEPA question from 2026-11-04). `w2z1_align_jepa` collapsed by epoch 5, so it could not answer whether prediction without negatives aligns OCT and SLO. `jobs/lab_jepa_sigreg.sh` trains `w2z1_align_jepa_sigreg`, the same run with `--slo-sigreg 0.05` (pipeline step 8b), checks its split against `w2z1_sqrt24`'s, then runs the eye probe at label fractions and the retrieval. About 4 h (estimated: 3 h of training at about 53 s per epoch, as `w2z1_align_jepa`, plus the probes). Pull the code first:
+    Done 2026-11-27, 0 failed steps: both results replicate (under the alignment runs). `w2z1_sqrt24_s1` already had 200 epochs from step 10, so the job loaded it and did not retrain it. Third seed (`SEED=2`) done 2026-11-28, 0 failed steps: both results hold again.
+16. JEPA with SIGReg against collapse (2026-11-27; Matthias's JEPA question from 2026-11-04). `w2z1_align_jepa` collapsed by epoch 5, so it could not answer whether prediction without negatives aligns OCT and SLO. `jobs/lab_jepa_sigreg.sh` trains `w2z1_align_jepa_sigreg`, the same run with `--slo-sigreg 0.05` (pipeline step 8b), checks its split against `w2z1_sqrt24`'s, then runs the eye probe at label fractions and the retrieval. About 4 h (estimated: 3 h of training at about 53 s per epoch, as `w2z1_align_jepa`, plus the probes). Done 2026-11-28, 0 failed steps (results under the alignment runs): no full collapse at each place, but a weak match and a lower eye probe than the plain model. Pull the code first:
 
         bash jobs/lab_run.sh sigreg jobs/lab_jepa_sigreg.sh /data/oct_data/oct-runs
 
@@ -245,6 +245,46 @@ On the RTX 5090, write runs to `/data/UNIQNAME/oct-runs` rather than `~/oct-runs
         SEED=2 bash jobs/lab_after.sh lab_jepa_sigreg.sh seed2 jobs/lab_seed_runs.sh /data/oct_data/oct-runs
 
 `male` and `righteye` are the only labels the pilot has. They check that the heads run end to end. They are not research results. Matthias (2026-11-23): retinal age would be the next target, but the pilot has no ages, so sex stays the placeholder task until the data pull; the pilot is for setting up the pipeline, and the model is retrained once the 5,000 to 10,000 scans from the pull arrive.
+
+17. Public OCT foundation models as baselines (2026-11-28; the user, 2026-11-25; literature review step 2). Frozen features from MIRAGE (Base and Large), RETFound-OCT and OCTCube on the same 372 / 53 / 106 split, the same 24 B-scans per scan and the same label subsets as our eye probe, with the same linear probe (`downstream.py`'s, weight decay chosen on validation). For the 2D models (MIRAGE, RETFound) every B-scan gets a feature vector; the probe sees the mean over the 24 B-scans and, separately, the middle B-scan. OCTCube sees the whole scan.
+
+    | Model | Weights (Hugging Face) | Licence | Access | Input as used here | Feature |
+    |---|---|---|---|---|---|
+    | MIRAGE-Base / -Large (Morano et al., npj Digit Med 2025; trained on Spectralis OCT and SLO) | `j-morano/MIRAGE-Base`, `j-morano/MIRAGE-Large`, `model.safetensors` (348 MB / about 1.2 GB) | CC BY-NC 4.0 | public | B-scan resized to 512 x 512, 0 to 1 | mean of 256 patch tokens, 768 / 1024 |
+    | RETFound-OCT (Zhou et al., Nature 2023) | `YukunZhou/RETFound_mae_natureOCT`, `RETFound_mae_natureOCT.pth` (3.95 GB) | CC BY-NC 4.0 | gated: accept the terms on the model page (granted at once) | B-scan resized to 256 on the short side, centre crop 224, 3 channels, ImageNet normalisation | mean of patch tokens, layer norm, 1024 |
+    | OCTCube (Liu et al., OCTCube-M; Nat Biomed Eng 2026) | `zucksliu/OCTCubeM`, `OCTCube.pth` (3.98 GB) | BSD 2-Clause | gated: accept the terms (granted at once) | whole scan resampled to 48 x 256 x 256 (trilinear), 0 to 1 | mean of patch tokens, 1024 |
+
+    How the encoders were checked (2026-11-28, Great Lakes, no OCT data): the encoders in `oct_wd/baselines.py` are plain PyTorch, so the lab environment needs neither flash-attn (which OCTCube's own code imports) nor a pinned timm. MIRAGE-Base with its real weights gives the same tokens as the authors' `mirage_hf.py` (largest difference 0). The RETFound encoder matches timm's ViT with mean pooling and layer norm on random weights (difference 0). The OCTCube encoder matches the authors' `models_vit_st.py` on random weights (largest difference 6e-5 of 1.5, from the attention kernel), with and without q, k, v bias; checkpoints with fused (flash-attn) or separate q, k, v weights load to the same encoder, and 60-frame weights are resampled to 48. The real RETFound and OCTCube weights are gated, so they were not loaded here: `baseline_probe.py` refuses any file that lacks an encoder tensor and names the missing ones, so a layout we did not expect stops the run at the start instead of giving wrong features.
+
+    Getting the weights onto the lab computer (about 10 GB in all; nothing leaves the machine). MIRAGE needs no account:
+
+        df -h /data
+        HF=https://huggingface.co
+        mkdir -p /data/oct_data/public-weights/MIRAGE-Base
+        cd /data/oct_data/public-weights/MIRAGE-Base
+        curl -fL -O $HF/j-morano/MIRAGE-Base/resolve/main/model.safetensors
+        mkdir -p ../MIRAGE-Large
+        cd ../MIRAGE-Large
+        curl -fL -O $HF/j-morano/MIRAGE-Large/resolve/main/model.safetensors
+
+    RETFound-OCT and OCTCube: accept the terms on both model pages with a Hugging Face account, make a read token in the account settings, then type the token when `read -s` waits (it is not shown, not stored and not kept in the shell history). `-f` makes curl stop with an error instead of saving an error page if access was not granted:
+
+        cd /data/oct_data/public-weights
+        HF=https://huggingface.co
+        read -s HF_TOKEN
+        H="Authorization: Bearer $HF_TOKEN"
+        R=YukunZhou/RETFound_mae_natureOCT
+        curl -fL -H "$H" -O $HF/$R/resolve/main/RETFound_mae_natureOCT.pth
+        curl -fL -H "$H" -O $HF/zucksliu/OCTCubeM/resolve/main/OCTCube.pth
+        unset HF_TOKEN H
+
+    Then pull the code and run all four (about 30 min, estimated; each model's features once, then 32 probes per pooling):
+
+        cd ~/oct-wd
+        git pull
+        bash jobs/lab_run.sh baselines jobs/lab_baselines.sh /data/oct_data/oct-runs
+
+    What to read: for each model, the table at the end (`pooling`, `fraction`, test AUROC mean and range over the five subsets) against our eye probe at the same label counts (`w2z1_align` three seeds: 0.961 / 0.971 / 0.971 / 0.969; `w2z1_sqrt24` three seeds: 0.788 / 0.855 / 0.879 / 0.892). Each model's first lines say how many encoder tensors were found; a missing-tensor message names the tensors and can be typed back as is. Caveats: the eye task is a pipeline check, not a research result; the three public models were trained on far more scans (MIRAGE about 261k samples, OCTCube about 26k volumes) and on other devices except MIRAGE (Spectralis, like ours); RETFound and MIRAGE are 2D and see one B-scan at a time; OCTCube was trained on volumes with many more B-scans than our 24, so resampling 24 to 48 frames is a shift from its training data.
 
 ### Reading the logs
 
@@ -413,6 +453,8 @@ Alignment runs, run plan step 14 (2026-11-26, typed back, 200 epochs each, 0 fai
 | `w2z1_align_strong` | 0.1, contrastive | 0.515 / 0.126 | about 0.16 / -0.01 | 5.0 | 0.02218 (+4%) | 11.41 GiB, 47 s, 20,595,216 |
 | `w2z1_align_jepa` | 0.01, JEPA-style | 0.998 / 0.998 | 1.000 / 1.000 | about 1 | 0.02136 (same) | 12.02 GiB, 53 s, 41,454,112 (with the EMA copies) |
 | `w2z1_align_s1` (seed 1, step 15) | 0.01, contrastive | 0.489 / 0.133 | 0.165 / -0.007 | 3.3 | 0.02163 (+1.5%) | 11.41 GiB, 47 s, 20,595,216 |
+| `w2z1_align_s2` (seed 2, step 15) | 0.01, contrastive | 0.503 / 0.136 | 0.166 / -0.012 | 1.6 | 0.02162 (+1.4% against `w2z1_sqrt24_s2`'s 0.02132) | 11.41 GiB, 48 s, 20,595,216 |
+| `w2z1_align_jepa_sigreg` (step 16) | 0.01, JEPA-style with SIGReg 0.05 | 0.071 / 0.039 | 1.000 / 1.000 | 1.0 | 0.02158 (+1.3%) | 12.02 GiB, 53 s, 41,454,112 (with the EMA copies); SIGReg 7.0 |
 
 - **Contrastive alignment works at each place along the scan lines.** The cosine with the scan's own SLO rose steadily from 0 to about 0.51, against about 0.15 for another scan's SLO at the same place (the 0.15 is anatomy all scans share, as the 0.37 en-face similarity between real scans). The gap was still growing at epoch 200 (align loss 4.34 to 1.99). This is the first SLO design in which the OCT features carry scan-specific information that matches the SLO.
 - **Whole-scan matching is weak**, as expected from the literature (Sükei et al., about 0.1 top-1 at 153k pairs): own SLO ranked first for 2 to 9 of 53 validation scans (chance 1).
@@ -455,7 +497,7 @@ Alignment runs, run plan step 14 (2026-11-26, typed back, 200 epochs each, 0 fai
   - **What it does and does not show:** the SLO is not an input at test time, so the OCT encoder learned this from being matched to the SLO along the scan lines. Eye side is what the SLO shows most directly (the optic disc), so this task favours alignment. It shows that SLO information reached the OCT features, not that they are better for age or disease.
   - `summarize_downstream.py` pooled results with and without `--slo-features` in one row (its 372-label rows read 0.973 and 0.702, the means of 0.961 and 0.985, and of 0.465 and 0.939). Fixed 2026-11-26: rows are now split by an `inputs` column (OCT, OCT+SLO, and the joint pool). Rerun it on any run that has both kinds of result. The fixed version produced the `w2z1_align_jepa` summary of `frac_align` (pulled while the job ran), with OCT and OCT+SLO rows apart.
 
-- **What this says.** Contrastive alignment gives OCT features that match the SLO at each place (training log) and, on two pretraining seeds, an OCT-only eye probe at 0.95 to 0.98 from 37 labels on, against 0.77 to 0.90 for the plain model (and 0.84 to 0.89 for the collapsed JEPA control, one seed), at the cost of 8% in denoising at step 50 and smoother samples. With SLO features the pilot labels cannot show a gain: the SLO shows the eye directly, and sex is at chance for every encoder. JEPA needs a guard against collapse (SIGReg or a variance term) before another run; built 2026-11-27 as `--slo-sigreg` (run plan step 16).
+- **What this says.** Contrastive alignment gives OCT features that match the SLO at each place (training log) and, on three pretraining seeds, an OCT-only eye probe at 0.95 to 0.98 from 37 labels on, against 0.77 to 0.90 for the plain model (and 0.84 to 0.89 for the collapsed JEPA control, one seed), at the cost of 8% in denoising at step 50 and smoother samples. With SLO features the pilot labels cannot show a gain: the SLO shows the eye directly, and sex is at chance for every encoder. JEPA with SIGReg against collapse (run plan step 16) no longer collapses at each place but matches weakly and lowers the eye probe to 0.71, so contrastive alignment stays the method.
 - **OCT-to-SLO retrieval** (`scripts/retrieval.py`, built and run 2026-11-27). For each test scan, the same-place cosine between its OCT features and every scan's SLO features, averaged over the places both have, gives a 106 × 106 table; the whole-scan cosine gives a second one. Reported both ways (OCT finds its SLO, SLO finds its OCT): how many scans rank their own partner first and in the top 5 (chance: 1 and 5), the median and mean rank (chance 53.5), and a one-sided p-value for the mean rank from 10,000 random pairings. It also prints the same-place cosine with the scan's own SLO at the place turned 180 degrees: if that is as high as at the right place, the link is to the scan as a whole rather than to each place. Numbers only, saved to `retrieval/retrieval_test.json` in each run folder. All three aligned runs, a few minutes in all (estimated):
 
       bash jobs/lab_run.sh retrieval scripts/retrieval.py --run /data/oct_data/oct-runs/w2z1_align /data/oct_data/oct-runs/w2z1_align_strong /data/oct_data/oct-runs/w2z1_align_jepa
@@ -512,7 +554,43 @@ Alignment runs, run plan step 14 (2026-11-26, typed back, 200 epochs each, 0 fai
   - **Retrieval replicates:** place by place, 89 of 106 OCTs rank their own SLO first (seed 42: 94) and 100 of 106 SLOs their own OCT (101). The scan's own SLO at the turned place again scores below another scan's SLO at the right place (0.040 against 0.111), so the link is again to each place.
   - **Seed 1 is a little less aligned place by place:** align loss 2.15 at epoch 200 (seed 42: 1.99), same-place cosine 0.503 (0.542), 89 against 94 ranked first, eye probe 0.947 against 0.974 at 37 labels. Whole-scan matching is level (6 first in both; whole-scan cosine 0.174 against 0.135). In both seeds the alignment was still rising at epoch 200, so the smaller numbers fit an alignment that got less far in the same 200 epochs rather than a different result (inferred).
   - **Same denoising cost:** val mse 0.02163 over epochs 191 to 200 (seed 42: 0.02165; `w2z1_sqrt24`: 0.0213).
-  - The JEPA control and `w2z1_align_strong` are one seed each. `SEED=2 bash jobs/lab_run.sh seed2 jobs/lab_seed_runs.sh /data/oct_data/oct-runs` gives a third seed.
+  - The JEPA control and `w2z1_align_strong` are one seed each.
+
+  Third pretraining seed (`SEED=2`, 2026-11-28, typed back, log `seed2`, 0 failed steps). Both runs trained 200 epochs from the start with `--seed 2 --split-seed 42` (`w2z1_sqrt24_s2` at 40 s per epoch and 9.38 GiB). Same split as `w2z1_sqrt24`, and the random-init probe numbers are again the seed-42 ones digit for digit.
+
+  Eye probe, OCT features only, test AUROC mean (min to max), and the three seeds together (mean of the three seed means, lowest to highest seed mean):
+
+  | Training scans with labels | `w2z1_align_s2` | `w2z1_sqrt24_s2` | Aligned, 3 seeds | Plain, 3 seeds | Gap at seeds 42 / 1 / 2 |
+  |---|---|---|---|---|---|
+  | 37 (10%) | 0.963 (0.942–0.977) | 0.788 (0.701–0.829) | 0.961 (0.947–0.974) | 0.788 (0.774–0.803) | 0.171 / 0.173 / 0.175 |
+  | 93 (25%) | 0.973 (0.962–0.988) | 0.841 (0.807–0.889) | 0.971 (0.962–0.977) | 0.855 (0.841–0.869) | 0.108 / 0.108 / 0.132 |
+  | 186 (50%) | 0.980 (0.966–0.990) | 0.872 (0.826–0.894) | 0.971 (0.961–0.980) | 0.879 (0.872–0.886) | 0.091 / 0.076 / 0.108 |
+  | 372 (100%) | 0.979 (CI 0.953–0.998) | 0.889 (CI 0.818–0.945) | 0.969 (0.961–0.979) | 0.892 (0.889–0.897) | 0.064 / 0.076 / 0.090 |
+
+  Retrieval, `w2z1_align_s2` on the 106 test scans: place by place, OCT finds its SLO 93 / 97 / 3.4 (ranked first / in top 5 / mean rank) and SLO finds its OCT 96 / 103 / 1.9; whole scan 7 / 20 / 24.7 and 4 / 16 / 24.8; all p 0.0001. Same-place cosine own 0.515, own at the turned place 0.025, other scans 0.125; whole-scan cosine own 0.204, others 0.003.
+
+  - **Both results hold on all three seeds.** Every `w2z1_align_s2` subset (lowest 0.942) is again above every `w2z1_sqrt24_s2` subset (highest 0.895), and ahead on each of the 15 shared subsets by 0.08 to 0.26. The gap at 37 labels is 0.17 in every seed. Place by place, 89 to 94 of 106 OCTs rank their own SLO first and 96 to 101 SLOs their own OCT, and the turned-place control (0.025 to 0.053) stays below another scan's SLO at the right place (0.111 to 0.125) in every seed.
+  - **Spread of the plain model across three seeds:** 0.774 to 0.803 at 37 labels, 0.889 to 0.897 at 372. The aligned model: 0.947 to 0.974 and 0.961 to 0.979.
+  - **Denoising cost again about 1.5%:** val mse over epochs 191 to 200 is 0.02162 for `w2z1_align_s2` against 0.02132 for `w2z1_sqrt24_s2`.
+
+  JEPA with SIGReg (run plan step 16, `w2z1_align_jepa_sigreg`, 2026-11-28, typed back, log `sigreg`, 0 failed steps; one seed, 42, as the collapsed `w2z1_align_jepa`):
+
+  | Measure | `w2z1_align_jepa_sigreg` | `w2z1_align_jepa` (collapsed) | `w2z1_align` (contrastive, seed 42) |
+  |---|---|---|---|
+  | Same place, OCT finds SLO (first / top 5 / mean rank) | 17 / 41 / 22.5 | 1 / 8 / 48.1 | 94 / 100 / 2.4 |
+  | Same place, SLO finds OCT | 75 / 96 / 4.2 | 5 / 19 / 36.7 | 101 / 104 / 1.7 |
+  | Whole scan, OCT finds SLO / SLO finds OCT (first) | 0 / 4 | 1 / 2 | 6 / 7 |
+  | Same-place cosine: own / own turned 180 degrees / other scans | 0.074 / -0.006 / 0.044 | 0.997 / 0.995 / 0.997 | 0.542 / 0.053 / 0.125 |
+  | Whole-scan cosine: own / others | 1.000 / 1.000 | 1.000 / 1.000 | 0.135 / -0.058 |
+  | Eye probe, OCT only, 37 / 93 / 186 / 372 labels | 0.707 / 0.757 / 0.785 / 0.836 | 0.839 / 0.875 / 0.878 / 0.887 | 0.974 / 0.977 / 0.971 / 0.961 |
+  | Val mse, epochs 191 to 200 | 0.02158 | 0.02136 | 0.02165 |
+
+  Eye probe ranges for the SIGReg run: 0.642–0.758, 0.691–0.815, 0.763–0.800; 372 labels CI 0.755–0.914.
+
+  - **SIGReg stopped the full collapse of the place features.** SIGReg fell from 609 at epoch 1 to 7.0 over epochs 191 to 200, near the floor of about 5 measured on random data, and the same-place cosines no longer sit at 0.998. The whole-scan features, which SIGReg does not cover, collapsed as before (1.000 own and other).
+  - **It learned a weak match at each place.** 75 of 106 SLOs rank their own OCT first, but only 17 of 106 OCTs rank their own SLO first; contrastive gets 89 to 101 both ways. The turned-place control (-0.006) is below another scan's SLO at the right place (0.044), so the match is again to each place, not to the scan as a whole. The one-sided result fits a few SLOs that score high against every OCT's prediction: when an SLO picks among OCTs, such an SLO is high for all of them and still ranks its own first, but when an OCT picks among SLOs, those SLOs come first for many OCTs (inferred).
+  - **The OCT features got worse for the eye probe:** 0.71 from 37 labels, below the plain model (0.77 to 0.80 across three seeds) and the collapsed JEPA run (0.84). At 186 labels every SIGReg subset (highest 0.800) is below every plain subset of all three seeds (lowest 0.826). A likely reason (inferred): in the first epochs the SIGReg term dominated the loss (alignment term 31.9 x 0.01 = 0.32 against a denoising loss of 0.046 at epoch 1; the contrastive run's was 0.043), so it reshaped the OCT encoder towards spread-out features before the prediction task had any signal. One seed.
+  - **What it says for Matthias's JEPA question:** at this data size, JEPA-style prediction is behind contrastive alignment on every measure, collapsed or not. Contrastive alignment stays the method. Variants that could still be tried (SIGReg on the whole-scan features with a queue of past scans, a smaller LAMBDA or a warm-up, LeJEPA without the EMA targets) are not worth GPU time before the data pull, in my view: LeJEPA was shown with large batches and datasets, not 4 scans per step and 372 scans (inferred).
 
 Heads on the 106 test scans: AUROC with 95% CI.
 
@@ -716,6 +794,8 @@ What this shows:
 5. **Peter** receives only MRN lists. He doesn't need to know the diseases.
 6. **Pseudo-IDs.** How MRNs become IDs that stay the same across visits will be agreed with Peter in a short call. Matthias is away the week of 2026-11-09, so the call is likely the following Wednesday.
 
+Status from the lab Slack (typed back 2026-11-28; message from about 2026-11-19, aggregates only). The MRN lists are curated per condition from the DataDirect exports, which include diagnoses and scan dates. Patients per condition: Alzheimer's 1,155; diabetes (type I and II) 23,263; stroke 7,237 (written 7.237); CKD 4,249; COPD 7,266; DR 11,683; DME 1,489; glaucoma 8,850; cataract 40,554; AMD 3,721 (the message says 9 diseases but lists 10 conditions). Two options were raised: sample 1,489 patients per condition (the smallest count) without regard to comorbidity and send the merged MRN list to Peter now, or first build Lubomir's master table, one row per pseudo-ID with scans and diagnoses in date order, and draw the lists from it. Matthias: postpone both until after the MIDL deadline; Peter needs only MRNs and is not waiting, and the MRNs can wait until the next meeting with him. Points for that meeting, from the plan above: the pretraining list (all OCT minus every disease patient) is separate from the disease lists; overlap between conditions (diabetes and cataract are common) means per-condition samples share patients; and scan dates relative to diagnosis dates decide which scans can serve a prediction task, which the master table would give.
+
 What the pipeline then needs:
 - In `oct_wd/cohort.py`, the patient field must switch from `anon_id` to the agreed pseudo-ID, so the split is truly by patient.
 - The returned table needs the scan date and the scan pattern or slice count.
@@ -733,4 +813,4 @@ What the pipeline then needs:
 - Label fractions on the eye task are done for `w2z1` (probe and finetune) and `w1z1` (probe). Pretrained finetuning scored lower than random init on test at 10% and 25%, but validation disagrees on at least one subset. The training loss rules out early memorisation by the head. The eye task is too easy and the evaluation sets too small to settle this. Repeat the fractions on a diagnosis task once one is chosen.
 - With 53 validation scans, choose finetune epochs in a steadier way: a fixed number of epochs set in advance, the validation loss, or cross-validation on train plus validation.
 - Next modelling idea: a latent-feature loss alongside the diffusion loss (REPA-style), possibly aligned to SLO features at the matching retinal location. Built 2026-11-25 as `--slo-align` (contrastive or JEPA-style; run plan step 14).
-- **Baselines from public OCT foundation models (later; the user, 2026-11-25).** Frozen features from OCTCube or OCTCube-M, RETFound-OCT and MIRAGE on the same heads, splits and label fractions as our runs, so any result can be placed against them. Before building: check each licence for use on Michigan Medicine data, download the weights onto the lab computer (the OCT data never leaves it), and adapt our 24 × 496 × 512 volumes to each model's input (OCTCube takes 3D crops resized to 60 × 256 × 256; RETFound-OCT takes 2D B-scans; MIRAGE takes OCT and SLO images, input format not yet checked). See `docs/literature_review_20261125.md`.
+- **Baselines from public OCT foundation models (built 2026-11-28, run plan step 17; the user, 2026-11-25).** Frozen features from OCTCube or OCTCube-M, RETFound-OCT and MIRAGE on the same heads, splits and label fractions as our runs, so any result can be placed against them. Before building: check each licence for use on Michigan Medicine data, download the weights onto the lab computer (the OCT data never leaves it), and adapt our 24 × 496 × 512 volumes to each model's input (OCTCube takes 3D crops resized to 60 × 256 × 256; RETFound-OCT takes 2D B-scans; MIRAGE takes OCT and SLO images, input format not yet checked). See `docs/literature_review_20261125.md`.

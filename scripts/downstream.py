@@ -266,10 +266,11 @@ def main():
     print("results written to %s" % os.path.basename(out_dir))
 
 
-try:
-    main()
-except SystemExit:
-    raise
-except Exception as e:
-    print("stopped early:", type(e).__name__)
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        print("stopped early:", type(e).__name__)
+        sys.exit(1)

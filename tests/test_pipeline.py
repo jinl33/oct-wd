@@ -20,6 +20,7 @@ sys.path.insert(0, REPO)
 from generative.networks.schedulers import DDPMScheduler
 
 from oct_wd import alignment as al
+from oct_wd import baselines as bl
 from oct_wd import cohort as co
 from oct_wd import evaluate as ev
 from oct_wd import model as mo
@@ -1168,6 +1169,126 @@ def test_slo_runs(root, tmp):
     assert code != 0 and "is not an aligned model" in out, out
 
 
+def write_safetensors(path, sd):
+    header, chunks, offset = {}, [], 0
+    for k, v in sd.items():
+        b = v.detach().float().contiguous().numpy().tobytes()
+        header[k] = {"dtype": "F32", "shape": list(v.shape), "data_offsets": [offset, offset + len(b)]}
+        chunks.append(b)
+        offset += len(b)
+    h = json.dumps(header).encode()
+    with open(path, "wb") as f:
+        f.write(struct.pack("<Q", len(h)) + h + b"".join(chunks))
+
+
+def tiny_checkpoints(folder):
+    torch.manual_seed(3)
+    paths = {}
+    rf = bl.RetFound(64, 1, 128, 16, 196)
+    sd = {k: torch.randn_like(v) * 0.05 for k, v in rf.state_dict().items()}
+    paths["retfound"] = os.path.join(folder, "tiny_retfound.pth")
+    torch.save({"model": dict(sd, **{"norm.weight": torch.ones(64), "norm.bias": torch.zeros(64), "decoder_embed.weight": torch.zeros(32, 64), "decoder_blocks.0.attn.qkv.weight": torch.zeros(96, 32), "mask_token": torch.zeros(1, 1, 32)}),
+                "optimizer": {"state": {}}, "epoch": 1}, paths["retfound"])
+    oc = bl.OctCube(64, 1, 128, 16, 3, 16, 20, True)
+    sd = {k: torch.randn_like(v) * 0.05 for k, v in oc.state_dict().items()}
+    split = {}
+    for k, v in sd.items():
+        if ".attn.qkv." in k:
+            for name, part in zip("qkv", v.chunk(3, 0)):
+                split[k.replace(".attn.qkv.", ".attn.%s." % name)] = part
+        else:
+            split[k] = v
+    paths["octcube"] = os.path.join(folder, "tiny_octcube.pth")
+    torch.save({"model": dict(split, **{"norm.weight": torch.ones(64), "norm.bias": torch.zeros(64), "head.weight": torch.zeros(16, 64)})}, paths["octcube"])
+    flash = {k.replace(".attn.qkv.", ".mixer.Wqkv.").replace(".attn.proj.", ".mixer.out_proj."): v for k, v in sd.items()}
+    paths["octcube_flash"] = os.path.join(folder, "tiny_octcube_flash.pth")
+    torch.save({"model": flash}, paths["octcube_flash"])
+    mi = bl.Mirage(64, 1, 128, 32, 16)
+    sd = {k: torch.randn_like(v) * 0.05 for k, v in mi.state_dict().items()}
+    hub = {"model.input_adapters.bscan.proj.weight": sd["proj.weight"], "model.input_adapters.bscan.proj.bias": sd["proj.bias"], "model.input_adapters.bscan.pos_emb": sd["pos_emb"],
+           "model.input_adapters.slo.proj.weight": sd["proj.weight"], "model.input_adapters.slo.proj.bias": sd["proj.bias"], "model.input_adapters.slo.pos_emb": sd["pos_emb"],
+           "model.global_tokens": sd["global_tokens"]}
+    hub.update({"model.encoder." + k[len("blocks."):]: v for k, v in sd.items() if k.startswith("blocks.")})
+    paths["mirage"] = os.path.join(folder, "tiny_mirage.safetensors")
+    write_safetensors(paths["mirage"], hub)
+    broken = dict(hub)
+    broken.pop("model.encoder.0.mlp.fc2.weight")
+    paths["mirage_broken"] = os.path.join(folder, "tiny_mirage_broken.safetensors")
+    write_safetensors(paths["mirage_broken"], broken)
+    return paths
+
+
+def test_baseline_parts(tmp):
+    paths = tiny_checkpoints(tmp)
+    vol = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (24, DEPTH, WIDTH)).astype(np.uint8))
+    models = {}
+    for name in ("retfound", "octcube", "mirage"):
+        model, info = bl.load(name, paths[name])
+        models[name] = model
+        f = bl.scan_features(model, vol, torch.device("cpu"))
+        assert info["feature_size"] == 64 and info["depth"] == 1 and torch.isfinite(f).all(), (name, info)
+        assert f.shape == ((24, 64) if name != "octcube" else (64,)), (name, f.shape)
+    assert models["retfound"].prepare(vol).shape == (24, 3, 224, 224) and models["mirage"].prepare(vol).shape == (24, 1, 512, 512)
+    assert models["octcube"].prepare(vol).shape == (1, 1, 48, 256, 256) and models["octcube"].pos_embed_temporal.shape[1] == 16, "60-frame weights must be resampled to 48 frames"
+    flash, _ = bl.load("octcube", paths["octcube_flash"])
+    with torch.no_grad():
+        x = models["octcube"].prepare(vol)
+        assert torch.allclose(flash(x), models["octcube"](x), atol=1e-5), "separate q, k, v and fused Wqkv weights must give the same encoder"
+    rnd, info = bl.load("mirage", paths["mirage"], random_init=True)
+    assert info["random_init"] and not torch.allclose(rnd.blocks[0].mlp.fc2.weight, models["mirage"].blocks[0].mlp.fc2.weight)
+    saved = sys.modules.get("safetensors")
+    sys.modules["safetensors"] = None
+    try:
+        plain = bl.read_safetensors(paths["mirage"])
+    finally:
+        if saved is None:
+            sys.modules.pop("safetensors")
+        else:
+            sys.modules["safetensors"] = saved
+    lib = bl.read_safetensors(paths["mirage"])
+    assert set(plain) == set(lib) and all(torch.equal(plain[k], lib[k]) for k in lib), "the plain safetensors reader must match the library"
+    assert "encoder tensors missing" in fails(lambda: bl.load("mirage", paths["mirage_broken"]), SystemExit) and "mlp.fc2.weight" in fails(lambda: bl.load("mirage", paths["mirage_broken"]), SystemExit)
+    assert "does not look like retfound weights" in fails(lambda: bl.load("retfound", paths["mirage"]), SystemExit)
+    assert "does not look like octcube weights" in fails(lambda: bl.load("octcube", paths["retfound"]), SystemExit)
+
+
+def test_baseline_runs(root, tmp):
+    paths = tiny_checkpoints(tmp)
+    run_dir = os.path.join(tmp, "runs", "split_run")
+    os.makedirs(run_dir)
+    scans, _ = co.list_scans(root, 25)
+    train, val, test = co.split_by_patient(scans, 0.2, 0.2, 42)
+    with open(os.path.join(run_dir, "split.json"), "w") as f:
+        json.dump({"train": sorted({s["patient"] for s in train}), "val": sorted({s["patient"] for s in val}), "test": sorted({s["patient"] for s in test})}, f)
+    with open(os.path.join(run_dir, "config.json"), "w") as f:
+        json.dump({"n_slices": 25, "keep_slices": 24}, f)
+    base = ["scripts/baseline_probe.py", "--split-run", run_dir, "--root", root, "--workers", "0", "--n-boot", "50", "--fractions", "0.5", "1", "--subsets", "2"]
+    for name in ("retfound", "octcube", "mirage"):
+        code, out = run(*base, "--model", name, "--weights", paths[name])
+        assert code == 0 and "encoder tensors: " in out and "test auroc" in out and "baseline %s finished" % name in out, out
+        no_leak(out, "baseline %s" % name)
+        print(out)
+        variants = ("volume",) if name == "octcube" else ("mean", "middle")
+        folder = os.path.join(tmp, "runs", "baselines", name)
+        for v in variants:
+            results = glob.glob(os.path.join(folder, "%s_%s" % (name, v), "downstream", "*", "results.json"))
+            assert results, (name, v)
+            with open(results[0]) as f:
+                r = json.load(f)
+            assert r["baseline"] == name and r["variant"] == v and r["feature_size"] == 64 and r["keep_slices"] == 24 and 0 <= r["test"]["auroc"] <= 1, r
+            code, summary = run("scripts/summarize_downstream.py", "--run", os.path.join(folder, "%s_%s" % (name, v)))
+            assert code == 0 and "righteye   probe     OCT       pretrained" in summary, summary
+    code, out = run(*base, "--model", "mirage", "--weights", paths["mirage"])
+    assert code == 0 and "from features.npz" in out, out
+    code, out = run(*base, "--model", "mirage", "--weights", paths["mirage"], "--random-init")
+    assert code == 0 and "random init (control)" in out and "features for" in out and "from features" not in out, out
+    assert glob.glob(os.path.join(tmp, "runs", "baselines", "mirage", "mirage_random_mean", "downstream", "*", "results.json"))
+    code, out = run(*base, "--model", "retfound", "--weights", paths["mirage"])
+    assert code != 0 and "does not look like retfound weights" in out, out
+    code, out = run(*base, "--model", "mirage", "--weights", os.path.join(tmp, "no_such.safetensors"))
+    assert code != 0 and "not found" in out, out
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="oct_wd_test_")
     root = os.path.join(tmp, "OCT-AI")
@@ -1192,6 +1313,8 @@ def main():
             ("SLO cross-attention levels and joint OCT+SLO volume", test_slo_parts, (root,)),
             ("SLO cross-attention and joint model runs", test_slo_runs, (root, tmp)),
             ("scripts end to end", test_scripts, (root, tmp)),
+            ("public-model baseline encoders", test_baseline_parts, (tmp,)),
+            ("public-model baseline probes", test_baseline_runs, (root, tmp)),
         ):
             print("--- %s" % name, flush=True)
             fn(*args)

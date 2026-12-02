@@ -7,3 +7,5 @@ scipy
 Pillow
 nibabel
 matplotlib
+openpyxl
+msoffcrypto-tool

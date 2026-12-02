@@ -286,6 +286,17 @@ On the RTX 5090, write runs to `/data/UNIQNAME/oct-runs` rather than `~/oct-runs
 
     What to read: for each model, the table at the end (`pooling`, `fraction`, test AUROC mean and range over the five subsets) against our eye probe at the same label counts (`w2z1_align` three seeds: 0.961 / 0.971 / 0.971 / 0.969; `w2z1_sqrt24` three seeds: 0.788 / 0.855 / 0.879 / 0.892). Each model's first lines say how many encoder tensors were found; a missing-tensor message names the tensors and can be typed back as is. Caveats: the eye task is a pipeline check, not a research result; the three public models were trained on far more scans (MIRAGE about 261k samples, OCTCube about 26k volumes) and on other devices except MIRAGE (Spectralis, like ours); RETFound and MIRAGE are 2D and see one B-scan at a time; OCTCube was trained on volumes with many more B-scans than our 24, so resampling 24 to 48 frames is a shift from its training data.
 
+18. Probes at a noise step above 0 (2026-11-30, while the data pull waits). Every probe so far reads the encoder at step 0. Diffusion features are often more useful at a light noise step, which is why the brain pipeline distils with CleanDIFT, so the missing sex signal may be a read-out problem rather than absent features. `jobs/lab_label_fraction.sh` now takes `STEPS` (default 0); each step gets its own result folders (`_t50`, `_t200`), so the step-0 results stay. One fixed noise draw per scan (`--seed`). About 8 h (estimated from step 15's 1 h per model, task and step):
+
+        cd ~/oct-wd
+        git pull
+        R=/data/oct_data/oct-runs
+        TASKS="male righteye" STEPS="50 200" \
+          bash jobs/lab_run.sh steps jobs/lab_label_fraction.sh \
+          $R/w2z1_sqrt24 $R/w2z1_align
+
+    What to read: the summary tables, rows with `t` 50 and 200 against the step-0 rows (sex: `w2z1_align` 0.581 / 0.573 / 0.598 / 0.626, `w2z1_sqrt24` 0.530 / 0.544 / 0.525 / 0.492; eye: the three-seed means under step 17). If a step above 0 lifts sex or the plain model's eye probe, OCT distillation (open item) is worth porting; if not, the step-0 read-out stands.
+
 ### Reading the logs
 
 | Line | Meaning |
@@ -592,6 +603,60 @@ Alignment runs, run plan step 14 (2026-11-26, typed back, 200 epochs each, 0 fai
   - **The OCT features got worse for the eye probe:** 0.71 from 37 labels, below the plain model (0.77 to 0.80 across three seeds) and the collapsed JEPA run (0.84). At 186 labels every SIGReg subset (highest 0.800) is below every plain subset of all three seeds (lowest 0.826). A likely reason (inferred): in the first epochs the SIGReg term dominated the loss (alignment term 31.9 x 0.01 = 0.32 against a denoising loss of 0.046 at epoch 1; the contrastive run's was 0.043), so it reshaped the OCT encoder towards spread-out features before the prediction task had any signal. One seed.
   - **What it says for Matthias's JEPA question:** at this data size, JEPA-style prediction is behind contrastive alignment on every measure, collapsed or not. Contrastive alignment stays the method. Variants that could still be tried (SIGReg on the whole-scan features with a queue of past scans, a smaller LAMBDA or a warm-up, LeJEPA without the EMA targets) are not worth GPU time before the data pull, in my view: LeJEPA was shown with large batches and datasets, not 4 scans per step and 372 scans (inferred).
 
+
+  Public OCT foundation models (run plan step 17, 2026-11-29, typed back, log `baselines`, RTX 5090; 0 failed steps, 0 skipped). Every encoder tensor was found in each weights file (MIRAGE-Base 148, MIRAGE-Large 292, RETFound 292, OCTCube 294). Features for the 531 scans took 60 to 67 s per model. Same 372 / 53 / 106 split, same 24 B-scans and same five label subsets as our eye probe. Test AUROC on the eye task, mean (min to max) over the five subsets; with all 372 labels one run and its 95% CI. Our two columns are the means over three pretraining seeds, with the range of the seed means:
+
+  | Labels | `w2z1_align` (3 seeds) | `w2z1_sqrt24` (3 seeds) | MIRAGE-Large | MIRAGE-Base | OCTCube | RETFound-OCT |
+  |---|---|---|---|---|---|---|
+  | 37 (10%) | 0.961 (0.947–0.974) | 0.788 (0.774–0.803) | 0.862 (0.847–0.872) | 0.753 (0.696–0.788) | 0.805 (0.749–0.884) | 0.753 (0.727–0.783) |
+  | 93 (25%) | 0.971 (0.962–0.977) | 0.855 (0.841–0.869) | 0.968 (0.948–0.976) | 0.915 (0.889–0.938) | 0.938 (0.908–0.966) | 0.832 (0.781–0.859) |
+  | 186 (50%) | 0.971 (0.961–0.980) | 0.879 (0.872–0.886) | 0.983 (0.974–0.990) | 0.982 (0.971–0.995) | 0.973 (0.966–0.979) | 0.922 (0.918–0.932) |
+  | 372 (100%) | 0.969 (0.961–0.979) | 0.892 (0.889–0.897) | 0.994 (CI 0.977–1.000) | 0.998 (CI 0.994–1.000) | 0.980 (CI 0.937–1.000) | 0.971 (CI 0.942–0.991) |
+
+  The 2D models' column is the mean over the 24 B-scans. The middle B-scan alone was lower for all three at every label count: MIRAGE-Large 0.780 / 0.877 / 0.930 / 0.971, MIRAGE-Base 0.719 / 0.873 / 0.937 / 0.981, RETFound 0.721 / 0.805 / 0.833 / 0.877. OCTCube sees the whole scan.
+
+  - **With 37 labels the aligned model is ahead of all four.** Its lowest seed mean (0.947) is above the best subset of every public model (MIRAGE-Large 0.872, OCTCube 0.884). With 93 labels it is level with MIRAGE-Large (0.971 against 0.968) and ahead of the other three.
+  - **From 186 labels on the public models catch up and pass it.** The aligned model stays at about 0.97 from 37 labels on, while MIRAGE-Base and -Large rise to 0.98 at 186 and 0.994 to 0.998 at 372. With 106 test scans and one run per model at 372 labels, these differences of 0.01 to 0.03 are within the CIs.
+  - **The plain diffusion model is below every public model from 186 labels on.** With 93 labels only RETFound is lower (0.832 against 0.855), and with 37 labels it lies between RETFound / MIRAGE-Base (0.753) and OCTCube (0.805). Pretraining on 372 pilot scans does not match models pretrained on far more data, on this task.
+  - **The SLO may explain part of the low-label lead (inferred).** The SLO shows which eye it is (an SLO probe with random init reaches 0.939), and the aligned OCT features were trained to match the SLO place by place, so the eye side may come along. MIRAGE, the strongest public model with few labels, was also pretrained on Spectralis OCT together with SLO. The eye task may therefore favour models that learned from the SLO, and the lead need not carry over to a diagnosis.
+  - **What it says:** on the pilot's one usable label, contrastive alignment makes our small model competitive with public OCT foundation models when labels are few, and only then. A comparison that means something needs a diagnosis task from the data pull, with the same baselines. A cheap check before that: the same baselines on the sex task, which the SLO does not give away (our probes are at chance there, 0.49 to 0.53). The features are cached, so only the probes run.
+
+  Sex task, same baselines (2026-11-29, typed back, log `baselines_male`, `BASELINE_ARGS="--task male"`; features reused from the cache, 0 failed steps). Men are 159 of 372 training, 21 of 53 validation and 43 of 106 test scans. Test AUROC, mean (min to max) over the five subsets; with all 372 labels one run and its 95% CI:
+
+  | Labels | OCTCube | MIRAGE-Base | MIRAGE-Large | RETFound-OCT |
+  |---|---|---|---|---|
+  | 37 (10%) | 0.626 (0.576–0.735) | 0.559 (0.488–0.682) | 0.581 (0.523–0.692) | 0.510 (0.441–0.572) |
+  | 93 (25%) | 0.688 (0.629–0.739) | 0.629 (0.578–0.712) | 0.589 (0.515–0.684) | 0.553 (0.494–0.628) |
+  | 186 (50%) | 0.749 (0.722–0.770) | 0.659 (0.593–0.726) | 0.623 (0.583–0.640) | 0.589 (0.540–0.626) |
+  | 372 (100%) | 0.810 (CI 0.714–0.890) | 0.695 (CI 0.591–0.804) | 0.662 (CI 0.545–0.781) | 0.629 (CI 0.516–0.734) |
+
+  Mean over the 24 B-scans for the 2D models. The middle B-scan alone was about the same on sex (MIRAGE-Base 0.579 / 0.654 / 0.677 / 0.689, MIRAGE-Large 0.593 / 0.614 / 0.621 / 0.626, RETFound 0.539 / 0.591 / 0.590 / 0.638), unlike the eye task, where the mean was clearly better.
+
+  Our sex probes so far are single runs with all 372 labels: `w2z1` 0.486 (CI 0.372–0.595), `w2z1_sqrt` 0.440 (0.327–0.550), `w1z1` 0.532, `w2z1_align` with SLO features 0.588 (0.478–0.694). `w2z1_sqrt24` and `w2z1_align` with OCT features only were run on 2026-11-29 (below).
+
+  - **Sex can be read from frozen OCT features with 372 labels.** OCTCube reaches 0.810, and its CI (0.714 to 0.890) lies above chance and above the CIs of most of our probes. It rises with every step in labels, as the eye task did. Our earlier note that sex is at chance "as expected with 372 training scans" was wrong about the data size. Our features lack the signal that OCTCube's carry.
+  - **The 3D model does best.** OCTCube, which sees the whole scan, is ahead of the three 2D models at every label count. Among the 2D models MIRAGE-Base is ahead of MIRAGE-Large here, the reverse of the eye task.
+  - **This fits the SLO explanation for our eye lead (inferred).** On the eye task our aligned model led with few labels, and the SLO shows which eye it is. On sex, which the SLO does not give away, the public models are ahead of every probe of ours that has been run.
+  - **Caveat on the absolute values:** each `anon_id` has one scan, and if a person's two eyes have different IDs they can fall on both sides of the split. A model whose features recognise a person could then score above its true sex accuracy. The comparison between models on the same split stands, but 0.81 may be high (inferred; see Open questions).
+  - **Next:** the same label fractions on sex for `w2z1_sqrt24` and `w2z1_align` (OCT features), for a direct table against the baselines. `jobs/lab_label_fraction.sh` takes `TASKS=male`. Sex is a better placeholder than the eye for comparing OCT encoders until ages arrive, because the SLO does not give it away.
+
+  Our models on sex at the same label fractions (2026-11-29, typed back, log `frac_male`, `TASKS=male`, OCT features only, 0 failed steps). Same subsets and test scans as the baselines; one pretraining seed per model. The random-init numbers are identical for both models, because both build the OCT encoder with the same seed (as noted for the aligned runs above). Test AUROC, mean (min to max) over the five subsets; with all 372 labels one run and its 95% CI. Baselines from the table above, means only:
+
+  | Labels | `w2z1_align` | `w2z1_sqrt24` | Random init | OCTCube | MIRAGE-Base | MIRAGE-Large | RETFound-OCT |
+  |---|---|---|---|---|---|---|---|
+  | 37 (10%) | 0.581 (0.560–0.640) | 0.530 (0.463–0.642) | 0.574 (0.412–0.648) | 0.626 | 0.559 | 0.581 | 0.510 |
+  | 93 (25%) | 0.573 (0.474–0.614) | 0.544 (0.469–0.619) | 0.577 (0.511–0.635) | 0.688 | 0.629 | 0.589 | 0.553 |
+  | 186 (50%) | 0.598 (0.527–0.684) | 0.525 (0.445–0.594) | 0.549 (0.496–0.599) | 0.749 | 0.659 | 0.623 | 0.589 |
+  | 372 (100%) | 0.626 (CI 0.513–0.731) | 0.492 (CI 0.381–0.609) | 0.541 (CI 0.424–0.651) | 0.810 | 0.695 | 0.662 | 0.629 |
+
+  Earlier full-label runs on the same split: finetune `w2z1_sqrt24` 0.568 (random init 0.599), `w2z1_align` with SLO 0.605 (random init 0.560); probe `w2z1_align` with SLO features 0.588.
+
+  - **The plain model carries no sex signal.** `w2z1_sqrt24` is below its random init at every label count (by 0.02 to 0.05 on average) and does not rise with labels.
+  - **Alignment adds a little, from 186 labels on.** `w2z1_align` is above random init by 0.05 on average at 186 labels (4 of 5 subsets) and by 0.085 at 372, where its CI lies above 0.5. With 37 and 93 labels it is level with random init. With all labels it ties RETFound (0.626 against 0.629), is below MIRAGE-Base (0.695) and well below OCTCube (0.810; the two CIs overlap only from 0.714 to 0.731).
+  - **With 37 labels only OCTCube is above random features.** Untrained OCT features reach 0.574 there, above MIRAGE-Base and RETFound, so the low-label sex results do not rank the encoders.
+  - **The eye lead did not carry over (inferred).** On the eye task the aligned model led all four public models with 37 labels; on sex it is level with untrained features at 37 labels and with the weakest public model at 372. The eye lead most likely came from the eye side that the SLO alignment carries, and does not show better OCT features in general. The gap to OCTCube may come from pretraining data (372 pilot scans against far more for the public models), which the data pull can test.
+  - **Statistics:** one pretraining seed and one run at 372 labels per model, 106 test scans. A paired test against OCTCube needs per-scan test scores; `scripts/downstream.py` and `scripts/baseline_probe.py` save only the AUROC and its CI.
+
 Heads on the 106 test scans: AUROC with 95% CI.
 
 | Encoder | Task | Probe, pretrained | Probe, random init | Finetune, pretrained | Finetune, random init |
@@ -636,7 +701,7 @@ Sampling (denoising on 20 validation scans; 4 generated scans):
 - **Background:** real scans are 35% black background; generated scans 26% (`w2z1`) and 16% (SLO model).
 
 What this shows:
-- **Pretraining learned features a head can use.** Frozen pretrained features predict the eye (AUROC 0.85 to 0.88), where frozen random features do not (0.53 to 0.54). Finetuning learns the eye just as well from scratch, so that task cannot separate pretrained from random. Sex is at chance everywhere, as expected with 372 training scans.
+- **Pretraining learned features a head can use.** Frozen pretrained features predict the eye (AUROC 0.85 to 0.88), where frozen random features do not (0.53 to 0.54). Finetuning learns the eye just as well from scratch, so that task cannot separate pretrained from random. Sex is at chance everywhere, as expected with 372 training scans. (Not borne out: on 2026-11-29 frozen OCTCube features reached 0.81 on sex with these 372 scans, see the step 17 results.)
 - **The SLO model makes little use of the SLO.**
   - Own SLO is about 1% better than another scan's at epoch 200, and the model is no better than `w2z1` without an SLO.
   - A wrong SLO is slightly worse than none from epoch 100 on, so the SLO is not ignored entirely.
@@ -796,6 +861,29 @@ What this shows:
 
 Status from the lab Slack (typed back 2026-11-28; message from about 2026-11-19, aggregates only). The MRN lists are curated per condition from the DataDirect exports, which include diagnoses and scan dates. Patients per condition: Alzheimer's 1,155; diabetes (type I and II) 23,263; stroke 7,237 (written 7.237); CKD 4,249; COPD 7,266; DR 11,683; DME 1,489; glaucoma 8,850; cataract 40,554; AMD 3,721 (the message says 9 diseases but lists 10 conditions). Two options were raised: sample 1,489 patients per condition (the smallest count) without regard to comorbidity and send the merged MRN list to Peter now, or first build Lubomir's master table, one row per pseudo-ID with scans and diagnoses in date order, and draw the lists from it. Matthias: postpone both until after the MIDL deadline; Peter needs only MRNs and is not waiting, and the MRNs can wait until the next meeting with him. Points for that meeting, from the plan above: the pretraining list (all OCT minus every disease patient) is separate from the disease lists; overlap between conditions (diabetes and cataract are common) means per-condition samples share patients; and scan dates relative to diagnosis dates decide which scans can serve a prediction task, which the master table would give.
 
+Update from Hayagreev (lab Slack, pasted 2026-11-30). The per-condition MRN lists are downloaded. Each export has the MRNs with demographic fields, every OCT scan per patient with its date, and every diagnosis per patient with its date. Planned steps before anything goes to Peter: (a) collect all diagnoses per patient, (b) drop patients diagnosed with any other condition of the inclusion set, leaving N_i patients for condition i, (c) draw 1,500 at random from N_i, (d) send the union of the lists to Peter. Matthias still has to confirm random sampling per condition. Peter asked that patients under the category "long term use of plaquenil" supply the normal and pretraining scans, since most of them have normal OCTs; this replaces "all OCT minus disease patients" in step 3 above. Hayagreev thinks Lubomir's single master table would be too large to manage by hand. Work waits on the MIDL deadline; Hayagreev offered to move the exports to `umms-wilms2` and share the spreadsheet password with the user.
+
+Points to settle before (b) and (c) (inferred, not checked against the exports):
+- DR and DME patients nearly all carry a diabetes diagnosis, and cataract is common at older ages, so (b) as written could remove most DR, DME, AMD and Alzheimer's patients. A table of N_i after exclusion and of the pairwise overlap counts would show this before the rule is fixed.
+- Where N_i is below 1,500 (Alzheimer's starts at 1,155, DME at 1,489), take all. Fix and record the random seed.
+- Plaquenil patients with any condition of the inclusion set should leave the normal pool.
+- Two long tables built by script (patient and diagnosis with date; patient and scan with date, keyed by the pseudo-ID) give Lubomir's overview without a hand-kept sheet, and (a) to (d) become filters on them.
+- Up to 15,000 disease patients plus the plaquenil pool, each with several visits, is likely more than the 5,000 to 10,000 scans planned for the first retraining; ask Peter what he can pull.
+
+Raw exports (Hayagreev, lab Slack 2026-12-01): `umms-wilms2/OCT_AI_data/rawExports`, all `.xlsx`, password-protected. Scans run from 2014-01-01, the range in which PACS is known to hold Heidelberg OCTs; diagnoses go back to 2000. A missing diagnosis date means the diagnosis was made outside Michigan Medicine, and the last column, `recordAdded`, is the fallback date. Agreed with Hayagreev: count the overlaps between the original sets first, and exclude comorbid patients only if each condition keeps at least the minimum; otherwise more data must be pulled. Hayagreev can help after 2026-12-07.
+
+Step A, counts from the exports (2026-12-01). `scripts/export_counts.py` reads the workbooks in place on the SMB mount (they hold MRNs and demographics, so they are not copied to `/data`), decrypts them in memory, and prints only file, sheet and column names, row and patient counts, year ranges and the overlap tables; `--out` gets the same counts as CSV and no identifiers. Groups are the top-level folders, or the file names when the workbooks sit directly in `rawExports`; a group whose name matches `--normal` (default `plaquenil|hydroxychloroquine`) is the normal pool. Run it in the terminal, not with `lab_run.sh`, because it asks for the Excel password:
+
+        cd ~/oct-wd
+        git pull
+        source ~/oct-env/bin/activate
+        pip install openpyxl msoffcrypto-tool
+        python -u scripts/export_counts.py \
+          --root /mnt/umms-wilms2/OCT_AI_data/rawExports \
+          | tee ~/oct-logs/export_counts.log
+
+    What to read: per group, patients and "only this group" against the 1,500 target; the overlap table; the table of patients whose only other group is one specific group (for example DR with diabetes only); the plaquenil pool outside every diagnosis group. The column names and year ranges per sheet set up step B (scans per patient from 2014, diagnosis dates with the `recordAdded` fallback).
+
 What the pipeline then needs:
 - In `oct_wd/cohort.py`, the patient field must switch from `anon_id` to the agreed pseudo-ID, so the split is truly by patient.
 - The returned table needs the scan date and the scan pattern or slice count.
@@ -813,4 +901,4 @@ What the pipeline then needs:
 - Label fractions on the eye task are done for `w2z1` (probe and finetune) and `w1z1` (probe). Pretrained finetuning scored lower than random init on test at 10% and 25%, but validation disagrees on at least one subset. The training loss rules out early memorisation by the head. The eye task is too easy and the evaluation sets too small to settle this. Repeat the fractions on a diagnosis task once one is chosen.
 - With 53 validation scans, choose finetune epochs in a steadier way: a fixed number of epochs set in advance, the validation loss, or cross-validation on train plus validation.
 - Next modelling idea: a latent-feature loss alongside the diffusion loss (REPA-style), possibly aligned to SLO features at the matching retinal location. Built 2026-11-25 as `--slo-align` (contrastive or JEPA-style; run plan step 14).
-- **Baselines from public OCT foundation models (built 2026-11-28, run plan step 17; the user, 2026-11-25).** Frozen features from OCTCube or OCTCube-M, RETFound-OCT and MIRAGE on the same heads, splits and label fractions as our runs, so any result can be placed against them. Before building: check each licence for use on Michigan Medicine data, download the weights onto the lab computer (the OCT data never leaves it), and adapt our 24 × 496 × 512 volumes to each model's input (OCTCube takes 3D crops resized to 60 × 256 × 256; RETFound-OCT takes 2D B-scans; MIRAGE takes OCT and SLO images, input format not yet checked). See `docs/literature_review_20261125.md`.
+- **Baselines from public OCT foundation models (built 2026-11-28, run 2026-11-29 on the eye task: see Results; run plan step 17; the user, 2026-11-25).** Frozen features from OCTCube or OCTCube-M, RETFound-OCT and MIRAGE on the same heads, splits and label fractions as our runs, so any result can be placed against them. Before building: check each licence for use on Michigan Medicine data, download the weights onto the lab computer (the OCT data never leaves it), and adapt our 24 × 496 × 512 volumes to each model's input (OCTCube takes 3D crops resized to 60 × 256 × 256; RETFound-OCT takes 2D B-scans; MIRAGE takes OCT and SLO images, input format not yet checked). See `docs/literature_review_20261125.md`.

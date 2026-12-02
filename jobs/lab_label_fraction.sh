@@ -14,9 +14,11 @@ for RUN in "$@"; do
                     *) SUBSETS=${SEEDS:-0 1 2 3 4} ;;
                 esac
                 for SEED in $SUBSETS; do
-                    for INIT in "" --random-init; do
-                        echo "== $(basename "$RUN"): $TASK $MODE ${INIT:-pretrained} fraction $FRACTION subset $SEED"
-                        python scripts/downstream.py --run "$RUN" --task "$TASK" --mode "$MODE" --label-fraction "$FRACTION" --subset-seed "$SEED" $INIT $DOWN_ARGS || FAILED=$((FAILED + 1))
+                    for T in ${STEPS:-0}; do
+                        for INIT in "" --random-init; do
+                            echo "== $(basename "$RUN"): $TASK $MODE ${INIT:-pretrained} step $T fraction $FRACTION subset $SEED"
+                            python scripts/downstream.py --run "$RUN" --task "$TASK" --mode "$MODE" --label-fraction "$FRACTION" --subset-seed "$SEED" --t "$T" $INIT $DOWN_ARGS || FAILED=$((FAILED + 1))
+                        done
                     done
                 done
             done

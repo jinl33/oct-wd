@@ -884,6 +884,15 @@ Step A, counts from the exports (2026-12-01). `scripts/export_counts.py` reads t
 
     What to read: per group, patients and "only this group" against the 1,500 target; the overlap table; the table of patients whose only other group is one specific group (for example DR with diabetes only); the plaquenil pool outside every diagnosis group. The column names and year ranges per sheet set up step B (scans per patient from 2014, diagnosis dates with the `recordAdded` fallback).
 
+Step B, cohorts from the exports (2026-12-01). `scripts/export_cohorts.py` reads the same workbooks the same way and finds the columns by name: scan date, scan or accession ID, diagnosis name, diagnosis date, `recordAdded`, date of birth, age and sex. It prints the columns it used in every sheet; `--col ROLE=COLUMN` (or `--col FILE:ROLE=COLUMN` for one file) sets a column and `--ignore COLUMN` drops one. A scan day is a distinct scan date per patient. A patient's diagnosis date is the earliest of the group's diagnosis rows, each row taking its diagnosis date or, when that is missing, `recordAdded`. Without `--dx-map` the group's diagnosis rows are all rows in the group's own files; if the `labels` column shows more than one label per group, write a JSON map from group name to a regular expression over the diagnosis labels (they are listed in `dx_labels.csv`, which stays on the 5090) and rerun with `--dx-map`. Diagnosis rows matched by the map also count as comorbidity. `--allow DR:Diabetes` lets a DR patient also be in the diabetes group, which matters because ICD-10 codes diabetic retinopathy as diabetes with a complication. Cohort columns: only this group, then eligible (plus a scan from 2014), then post-dx (plus a scan on or after the diagnosis date), against the 1,500 target. It writes no MRNs and selects no patients; the random 1,500 per disease waits for the lab's decision on the exclusion rule.
+
+        cd ~/oct-wd
+        git pull
+        source ~/oct-env/bin/activate
+        python -u scripts/export_cohorts.py \
+          --root /mnt/umms-wilms2/OCT_AI_data/rawExports \
+          | tee ~/oct-logs/export_cohorts.log
+
 What the pipeline then needs:
 - In `oct_wd/cohort.py`, the patient field must switch from `anon_id` to the agreed pseudo-ID, so the split is truly by patient.
 - The returned table needs the scan date and the scan pattern or slice count.

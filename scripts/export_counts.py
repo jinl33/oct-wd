@@ -23,6 +23,7 @@ def parse_args():
     ap.add_argument("--id-column", default=None)
     ap.add_argument("--normal", default="plaquenil|hydroxychloroquine")
     ap.add_argument("--group-by", choices=["auto", "file", "folder"], default="auto")
+    ap.add_argument("--group-regex", default=None)
     ap.add_argument("--target", type=int, default=1500)
     return ap.parse_args()
 
@@ -49,7 +50,7 @@ class Books:
         return openpyxl.load_workbook(data, read_only=True, data_only=True)
 
 
-def find_files(root, group_by):
+def find_files(root, group_by, pattern=None):
     found, other = [], 0
     for d, dirs, files in os.walk(root):
         dirs.sort()
@@ -62,7 +63,10 @@ def find_files(root, group_by):
                 continue
             rel = os.path.relpath(path, root)
             parts = rel.split(os.sep)
-            if group_by == "folder" or (group_by == "auto" and len(parts) > 1):
+            m = re.search(pattern, rel) if pattern else None
+            if pattern:
+                label = (m.group(1) if m.groups() else m.group(0)) if m else "(no group)"
+            elif group_by == "folder" or (group_by == "auto" and len(parts) > 1):
                 label = parts[0]
             else:
                 label = os.path.splitext(parts[-1])[0]
@@ -208,7 +212,7 @@ def matrix(title, labels, cell, out_path):
 def main():
     args = parse_args()
     os.makedirs(args.out, exist_ok=True)
-    files, other = find_files(args.root, args.group_by)
+    files, other = find_files(args.root, args.group_by, args.group_regex)
     print("export folder: %d Excel files, %d other files" % (len(files), other))
     books = Books()
     sets = collections.defaultdict(set)

@@ -905,6 +905,29 @@ Patients per export (first `export_cohorts.py` run, 2026-12-01), and how many ap
           --group-regex '^(.*)_rawExport' \
           | tee ~/oct-logs/export_cohorts.log
 
+Step B results (typed back 2026-12-01; all PatientIDs linked, all columns found). 58,330 patients, 58,175 with an OCT from 2014, 340,720 scan days from 2014. Cohorts per export, as eligible (no other condition and a scan from 2014) then post-dx (also a scan on or after the first diagnosis date), strict and then with DR allowed to have diabetes and every condition allowed to have cataract:
+
+| export | patients | strict eligible | strict post-dx | allowed eligible | allowed post-dx | own code on problem list |
+|---|---:|---:|---:|---:|---:|---:|
+| AD | 1,158 | 71 | 18 | 266 | 64 | 48% |
+| AMD | 3,721 | 360 | 333 | 1,315 | 1,243 | 99% |
+| DR | 11,683 | 362 | 0 | 5,245 | 1,570 | 39% |
+| cataract | 40,554 | 13,732 | 3,550 | 13,732 | 3,550 | 38% |
+| ckd | 4,255 | 272 | 230 | 605 | 503 | 100% |
+| copd | 7,272 | 703 | 217 | 1,983 | 706 | 48% |
+| diabetes | 23,269 | 2,783 | 1,144 | 6,340 | 2,946 | 69% |
+| glaucoma | 8,850 | 959 | 336 | 3,160 | 1,369 | 53% |
+| ischemic_stroke | 7,243 | 780 | 194 | 1,790 | 489 | 47% |
+| myopia | 1,489 | 386 | 126 | 806 | 286 | 40% |
+
+Plaquenil: 2,731 of 5,794 in no condition, with 7,731 scan days from 2014; 83% female, median age 52.8 at first scan. Reading the numbers:
+- Strict DR post-dx is 0 by construction: every DR code is also a diabetes code.
+- Post-dx needs the condition's code on the problem list, which holds it for only 38% to 69% of most exports (AMD and ckd excepted). The exports were probably defined on encounter diagnoses (to check in each Query Specifications sheet with `scripts/export_queries.py`, which prints those sheets on the 5090 only). Code-based comorbidity misses the same gap.
+- The map is broader than some exports: patients outside the export who carry the condition's code number 3,625 for ckd (export 4,255), 2,526 for myopia (export 1,489; the map counts any myopia, H52.1) and 1,904 for AMD.
+- The plaquenil export's DiagnosisPSL has only 3,924 rows for 5,794 patients, against about 150 rows per patient elsewhere, so the normal pool can be screened by the other export lists but hardly by codes.
+- 136 AMD patients have no procedure row in any export; the AMD export's own procedure sheet covers 2,467 of 3,721.
+- AD (1,158) and myopia (1,489) are below 1,500 before any exclusion.
+
 What the pipeline then needs:
 - In `oct_wd/cohort.py`, the patient field must switch from `anon_id` to the agreed pseudo-ID, so the split is truly by patient.
 - The returned table needs the scan date and the scan pattern or slice count.

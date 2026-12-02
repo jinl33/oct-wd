@@ -28,6 +28,18 @@ PREFER = {
     "dx_date": ["noted", "diagnosis", "dx", "onset"],
     "dx_fallback": ["record", "added", "entry", "entered", "observation", "observed"],
 }
+DX_MAP = {
+    "AD|Alz.*": r"\bG30|\b331\.?0\b",
+    "AMD|ARMD|.*macular.?degen.*": r"\bH35\.?3[0-2]|\b362\.?5[0-2]\b",
+    "DR|.*retinopathy.*": r"\bE(08|09|10|11|13)\.?3[1-5]|\b362\.?0[1-6]\b",
+    "diab.*|DM|T[12]DM": r"\bE(08|09|10|11|13)|\b250\.?\d",
+    "(ischemic.?)?stroke|CVA": r"\bI63|\bI69\.?3|\bZ86\.?73|\b43[34]\.?\d1\b|\bV12\.?54",
+    "ckd|.*kidney.*": r"\bN18|\b585",
+    "copd": r"\bJ4[34]|\b491\.?2|\b492|\b496\b",
+    "glauc.*": r"\bH40\.?[1-9]|\bH42|\b365\.?[1-9]",
+    "catar.*": r"\bH2[568]|\bE(08|09|10|11|13)\.?36|\b366",
+    "myop.*": r"\bH52\.?1|\bH44\.?2|\b367\.?1\b|\b360\.?21\b",
+}
 AGE_BINS = [(18, "<18"), (40, "18-39"), (60, "40-59"), (80, "60-79"), (90, "80-89"), (10 ** 6, "90+")]
 SAMPLE = 200
 
@@ -45,6 +57,7 @@ def parse_args():
     ap.add_argument("--col", action="append", default=[])
     ap.add_argument("--ignore", action="append", default=[])
     ap.add_argument("--dx-map", default=None)
+    ap.add_argument("--no-dx-map", action="store_true")
     ap.add_argument("--allow", action="append", default=[])
     return ap.parse_args()
 
@@ -383,9 +396,11 @@ def main():
     print("normal pool: %s" % (", ".join(normal) or "none"))
 
     dx_map = {}
+    entries = {} if args.no_dx_map else DX_MAP
     if args.dx_map:
         with open(args.dx_map) as f:
             entries = json.load(f)
+    if entries:
         for g in inclusion:
             key = next((key for key in entries if re.fullmatch(key, g, re.I)), None)
             if key is not None:

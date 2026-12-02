@@ -29,16 +29,16 @@ PREFER = {
     "dx_fallback": ["record", "added", "entry", "entered", "observation", "observed"],
 }
 DX_MAP = {
-    "AD|Alz.*": r"\bG30|\b331\.?0\b",
-    "AMD|ARMD|.*macular.?degen.*": r"\bH35\.?3[0-2]|\b362\.?5[0-2]\b",
-    "DR|.*retinopathy.*": r"\bE(08|09|10|11|13)\.?3[1-5]|\b362\.?0[1-6]\b",
-    "diab.*|DM|T[12]DM": r"\bE(08|09|10|11|13)|\b250\.?\d",
-    "(ischemic.?)?stroke|CVA": r"\bI63|\bI69\.?3|\bZ86\.?73|\b43[34]\.?\d1\b|\bV12\.?54",
+    "AD|Alz.*": r"\bG3[0-2]|\b331\.?[01]",
+    "AMD|ARMD|.*macular.?degen.*": r"\bH35\.?3[12]|\b362\.?5[12]\b",
+    "DR|.*retinopathy.*": r"\bE(08|09|10|11|13)\.?3[1-57]|\b362\.?0[1-7]?\b",
+    "diab.*|DM|T[12]DM": r"\bE(08|09|10|11|13)|\b2(49|50)\.?\d",
+    "(ischemic.?)?stroke|CVA": r"\bI6[0136]|\bI69|\b431\b|\b433\.?\d1\b|\b434|\b438",
     "ckd|.*kidney.*": r"\bN18|\b585",
-    "copd": r"\bJ4[34]|\b491\.?2|\b492|\b496\b",
-    "glauc.*": r"\bH40\.?[1-9]|\bH42|\b365\.?[1-9]",
+    "copd": r"\bJ44|\b491\.?2|\b493\.?2|\b496\b",
+    "glauc.*": r"\bH40|\bH42|\b365",
     "catar.*": r"\bH2[568]|\bE(08|09|10|11|13)\.?36|\b366",
-    "myop.*": r"\bH52\.?1|\bH44\.?2|\b367\.?1\b|\b360\.?21\b",
+    "myop.*": r"\bH44\.?2|\b360\.?21\b",
 }
 AGE_BINS = [(18, "<18"), (40, "18-39"), (60, "40-59"), (80, "60-79"), (90, "80-89"), (10 ** 6, "90+")]
 SAMPLE = 200
